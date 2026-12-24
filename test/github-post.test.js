@@ -9,7 +9,11 @@ import { createReportApp } from "../src/web/report-app.js";
 // Local servers only: no request leaves 127.0.0.1/localhost and no real credential is used.
 const headers = { Authorization: "token test-only-key", Accept: "application/vnd.github+json", "User-Agent": "tarkovtracker-webserver" };
 
+/** @typedef {{ method?: string, url?: string, headers: http.IncomingHttpHeaders, body: string }} SeenRequest */
+/** @typedef {(req: http.IncomingMessage, res: http.ServerResponse, body: string) => void} Handler */
+/** @param {import("node:test").TestContext} t @param {Handler} handler @param {string} [host] */
 async function listen(t, handler, host = "127.0.0.1") {
+  /** @type {SeenRequest[]} */
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -26,9 +30,10 @@ async function listen(t, handler, host = "127.0.0.1") {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
-  return { requests, base: `http://${host === "127.0.0.1" ? "127.0.0.1" : "localhost"}:${server.address().port}` };
+  return { requests, base: `http://${host === "127.0.0.1" ? "127.0.0.1" : "localhost"}:${/** @type {net.AddressInfo} */ (server.address()).port}` };
 }
 
+/** @param {http.ServerResponse} res @param {number} status @param {unknown} value @param {Record<string, string>} [extra] */
 const json = (res, status, value, extra = {}) => {
   res.writeHead(status, { "Content-Type": "application/json", ...extra });
   res.end(typeof value === "string" ? value : JSON.stringify(value));
@@ -88,6 +93,7 @@ test("same-origin redirects keep auth and body; cross-origin redirects drop Auth
   });
   assert.equal((await githubPost(`${api.base}/same`, { title: "T" }, { headers })).status, 201);
   const moved = api.requests.find(request => request.url === "/moved");
+  assert.ok(moved, "the redirect target must receive the request");
   assert.equal(moved.method, "POST");
   assert.equal(moved.headers.authorization, "token test-only-key");
   assert.deepEqual(JSON.parse(moved.body), { title: "T" });
@@ -119,7 +125,7 @@ test("connection failures expose the network error code", async t => {
   const closed = net.createServer();
   closed.listen(0, "127.0.0.1");
   await once(closed, "listening");
-  const { port } = closed.address();
+  const { port } = /** @type {net.AddressInfo} */ (closed.address());
   await new Promise(resolve => closed.close(resolve));
   const err = await githubPost(`http://127.0.0.1:${port}/x`, {}).then(() => assert.fail("must reject"), error => error);
   assert.equal(err.code, "ECONNREFUSED");
@@ -127,12 +133,14 @@ test("connection failures expose the network error code", async t => {
 });
 
 test("the report app delivers through the fetch client and maps provider failures", async t => {
+  /** @type {[number, unknown, Record<string, string>?][]} */
   const replies = [];
-  const github = await listen(t, (req, res) => { const [status, value, extra] = replies.shift(); json(res, status, value, extra); });
+  const github = await listen(t, (req, res) => { const [status, value, extra] = /** @type {[number, unknown, Record<string, string>?]} */ (replies.shift()); json(res, status, value, extra); });
+  /** @type {unknown[][]} */
   const logs = [];
   const app = createReportApp({
     env: { GITHUB_TOKEN: "test-only-key", REPO_DEV: "example/dev", ALLOWED_ORIGINS: "https://example.test" },
-    logger: { error(...args) { logs.push(args); } },
+    logger: /** @type {Console} */ (/** @type {unknown} */ ({ error(/** @type {unknown[]} */ ...args) { logs.push(args); } })),
     githubPost: (url, data, options) => githubPost(url.replace("https://api.github.com", github.base), data, options)
   });
   const server = app.listen(0, "127.0.0.1");
@@ -141,7 +149,7 @@ test("the report app delivers through the fetch client and maps provider failure
   let time = 0;
   const submit = async () => {
     time += 1;
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/issue`, {
+    const response = await fetch(`http://127.0.0.1:${/** @type {net.AddressInfo} */ (server.address()).port}/issue`, {
       method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.test", "X-Forwarded-For": `198.51.100.${time}` },
       body: JSON.stringify({ title: `Report ${time}`, discord: "tester", description: "details" })
     });
