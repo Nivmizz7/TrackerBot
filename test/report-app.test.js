@@ -69,6 +69,22 @@ test("both routes share delivered-report policy and route to the website reposit
   assert.match(api.calls[0][1].body, /\*\*Category:\*\* Other/);
 });
 
+test("report responses do not advertise the server framework", async t => {
+  // Snyk code scan: Express sends X-Powered-By unless the app disables it.
+  const api = await fixture(t);
+  const responses = [await fetch(`${api.base}/health`), await fetch(`${api.base}/`), await fetch(`${api.base}/missing`)];
+  const rejected = await api.post("data", "{");
+  const delivered = await api.post();
+  for (const response of responses) {
+    await response.arrayBuffer();
+    assert.equal(response.headers.get("x-powered-by"), null, response.url);
+  }
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.headers.get("x-powered-by"), null);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.headers.get("x-powered-by"), null);
+});
+
 for (const route of ["data", "issue", "DATA/", "ISSUE/"]) {
   test(`${route} delivers without a private-overlay setting`, async t => {
     const api = await fixture(t, undefined, { REPO_DATA_REPORT: undefined });
