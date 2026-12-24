@@ -1,6 +1,6 @@
 import express from "express";
 import { ipKeyGenerator } from "express-rate-limit";
-import axios from "axios";
+import { githubPost as defaultGithubPost } from "./github-post.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -98,7 +98,7 @@ function deliveryError(err, time) {
   return { status: 504, code: "delivery_uncertain", message: "Delivery could not be confirmed. Check the issue list or contact support before repeating this report; it may already have been created.", failed: false };
 }
 
-export function createReportApp({ env = process.env, githubPost = axios.post, now = Date.now, logger = console } = {}) {
+export function createReportApp({ env = process.env, githubPost = defaultGithubPost, now = Date.now, logger = console } = {}) {
   const app = express();
   app.disable("x-powered-by");
   // Preserve existing trust. Operators must verify a single trusted proxy and
