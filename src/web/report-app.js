@@ -100,6 +100,7 @@ function deliveryError(err, time) {
 
 export function createReportApp({ env = process.env, githubPost = axios.post, now = Date.now, logger = console } = {}) {
   const app = express();
+  app.disable("x-powered-by");
   // Preserve existing trust. Operators must verify a single trusted proxy and
   // no direct origin access; do not trust a client-supplied IP header here.
   app.set("trust proxy", 1);
