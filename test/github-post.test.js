@@ -84,23 +84,72 @@ test("oversized response bodies are discarded at the size cap", async t => {
   assert.equal(err.response.data, null);
 });
 
-test("same-origin redirects keep auth and body; cross-origin redirects drop Authorization", async t => {
+test("redirects are not followed, so the POST and its credentials are sent only once", async t => {
   const other = await listen(t, (req, res) => json(res, 201, {}), "localhost");
   const api = await listen(t, (req, res) => {
     if (req.url === "/same") { res.writeHead(307, { Location: "/moved" }); return res.end(); }
     if (req.url === "/cross") { res.writeHead(307, { Location: `${other.base}/landed` }); return res.end(); }
     json(res, 201, {});
   });
-  assert.equal((await githubPost(`${api.base}/same`, { title: "T" }, { headers })).status, 201);
-  const moved = api.requests.find(request => request.url === "/moved");
-  assert.ok(moved, "the redirect target must receive the request");
-  assert.equal(moved.method, "POST");
-  assert.equal(moved.headers.authorization, "token test-only-key");
-  assert.deepEqual(JSON.parse(moved.body), { title: "T" });
-  assert.equal((await githubPost(`${api.base}/cross`, { title: "T" }, { headers })).status, 201);
-  assert.equal(other.requests.length, 1);
-  assert.equal(other.requests[0].headers.authorization, undefined, "credentials must not cross origins");
-  assert.equal(other.requests[0].headers["user-agent"], "tarkovtracker-webserver");
+  for (const path of ["/same", "/cross"]) {
+    const err = await githubPost(`${api.base}${path}`, { title: "T" }, { headers }).then(() => assert.fail("must reject"), error => error);
+    assert.equal(err.response.status, 307);
+  }
+  assert.deepEqual(api.requests.map(request => request.url), ["/same", "/cross"]);
+  assert.equal(other.requests.length, 0);
+});
+
+test("a 421 response is not answered by resending the POST", async t => {
+  let calls = 0;
+  const api = await listen(t, (req, res) => json(res, ++calls === 1 ? 421 : 201, {}));
+  const err = await githubPost(`${api.base}/x`, { title: "T" }, { headers }).then(() => assert.fail("must reject"), error => error);
+  assert.equal(err.response.status, 421);
+  assert.equal(api.requests.length, 1, "no automatic retry");
+  assert.deepEqual(JSON.parse(api.requests[0].body), { title: "T" });
+});
+
+/** @param {http.ServerResponse} res */
+const truncated429 = res => {
+  res.writeHead(429, { "Retry-After": "60", "Content-Length": "100" });
+  res.write("{", () => setTimeout(() => res.destroy(), 20));
+};
+
+test("a 429 keeps its status and headers when the body aborts or stalls", async t => {
+  const api = await listen(t, (req, res) => {
+    if (req.url === "/abort") return truncated429(res);
+    res.writeHead(429, { "Retry-After": "60" });
+    res.write("{");
+  });
+  for (const path of ["/abort", "/stall"]) {
+    const err = await githubPost(`${api.base}${path}`, {}, { timeout: 200 }).then(() => assert.fail("must reject"), error => error);
+    assert.equal(err.response?.status, 429, path);
+    assert.equal(err.response.headers["retry-after"], "60");
+    assert.equal(err.response.data, null);
+  }
+});
+
+test("a 429 with an aborted body still stops the next report from reaching GitHub", async t => {
+  const github = await listen(t, (req, res) => truncated429(res));
+  const app = createReportApp({
+    env: { GITHUB_TOKEN: "test-only-key", REPO_DEV: "example/dev", ALLOWED_ORIGINS: "https://example.test" },
+    logger: /** @type {Console} */ (/** @type {unknown} */ ({ error() {} })),
+    githubPost: (url, data, options) => githubPost(url.replace("https://api.github.com", github.base), data, options)
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  /** @param {number} n */
+  const submit = async n => {
+    const response = await fetch(`http://127.0.0.1:${/** @type {net.AddressInfo} */ (server.address()).port}/issue`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.test", "X-Forwarded-For": `198.51.100.${n}` },
+      body: JSON.stringify({ title: `Report ${n}`, discord: "tester", description: "details" })
+    });
+    return { status: response.status, code: (await response.json()).error.code };
+  };
+  assert.deepEqual(await submit(1), { status: 503, code: "provider_rate_limit" });
+  const next = await submit(2);
+  assert.equal(github.requests.length, 1, "the provider block must be recorded");
+  assert.equal(next.code, "provider_rate_limit");
 });
 
 test("timeouts and caller cancellation reject with axios-compatible codes", async t => {

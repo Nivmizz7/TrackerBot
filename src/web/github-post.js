@@ -2,8 +2,10 @@
 // GitHub issue call. Results keep the axios shape that deliveryError() reads:
 // resolve { status, headers, data } on 2xx; reject with { response: { status, headers, data } }
 // otherwise, or with an error whose `code` names the network failure.
-// Like axios, redirects are followed and fetch drops Authorization on a cross-origin hop.
-// No retries. Node fetch uses HTTP(S)_PROXY only when NODE_USE_ENV_PROXY=1 is set.
+// No retries and, unlike axios, no redirects. The body is a one-shot stream so fetch cannot
+// resend it (it replays a buffered body after a 421), and a 3xx rejects like any non-2xx.
+// If reading the body fails, the error still carries the response status and headers.
+// Node fetch uses HTTP(S)_PROXY only when NODE_USE_ENV_PROXY=1 is set.
 export const MAX_RESPONSE_BYTES = 256 * 1024;
 
 /** @param {Response} response @returns {Promise<string | null>} */
@@ -53,16 +55,19 @@ export async function githubPost(url, data, { headers = {}, timeout = 10_000, si
   let response;
   let body;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchImpl(url, /** @type {RequestInit & { duplex: "half" }} */ ({
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(data),
-      redirect: "follow",
+      body: new Blob([JSON.stringify(data)]).stream(),
+      duplex: "half",
+      redirect: "manual",
       signal: combined
-    });
+    }));
     body = parseBody(await readBody(response));
   } catch (err) {
-    throw requestError(err, combined);
+    const failure = requestError(err, combined);
+    if (!response) throw failure;
+    throw Object.assign(failure, { response: { status: response.status, headers: Object.fromEntries(response.headers), data: null } });
   }
   const result = { status: response.status, headers: Object.fromEntries(response.headers), data: body };
   if (response.status >= 200 && response.status < 300) return result;
