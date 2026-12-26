@@ -73,7 +73,7 @@ test("report responses do not advertise the server framework", async t => {
   // Snyk code scan: Express sends X-Powered-By unless the app disables it.
   const api = await fixture(t);
   const responses = [await fetch(`${api.base}/health`), await fetch(`${api.base}/`), await fetch(`${api.base}/missing`)];
-  const rejected = await api.post("data", "{");
+  const rejected = await api.post("data", /** @type {any} */ ("{"));
   const delivered = await api.post();
   for (const response of responses) {
     await response.arrayBuffer();

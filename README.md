@@ -113,6 +113,8 @@ production configuration changes require separate approval.
 Use a **patched, supported Node.js 24 LTS** release in production. The package
 requires Node 24+; Node 18/20 are unsupported. The exact CI patch is not a hosting
 upgrade: verify the deployed runtime before updating dependencies.
+The web server sends GitHub requests with Node's built-in `fetch`, which ignores
+`HTTP_PROXY`/`HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set for that process.
 See [maintenance and runtime policy](docs/MAINTENANCE.md).
 
 ## Features
