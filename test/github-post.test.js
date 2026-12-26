@@ -55,6 +55,16 @@ test("posts JSON with the caller's auth, accept and user-agent headers", async t
   assert.equal(sent.headers["user-agent"], "tarkovtracker-webserver");
 });
 
+test("the body is sent with its UTF-8 byte length, not chunked", async t => {
+  const api = await listen(t, (req, res) => json(res, 201, {}));
+  const issue = { title: "Größe 🎯", body: "é".repeat(40_000) };
+  await githubPost(`${api.base}/x`, issue, { headers });
+  const [sent] = api.requests;
+  assert.equal(sent.headers["content-length"], String(Buffer.byteLength(JSON.stringify(issue))));
+  assert.equal(sent.headers["transfer-encoding"], undefined);
+  assert.deepEqual(JSON.parse(sent.body), issue);
+});
+
 test("non-2xx responses reject in the axios shape deliveryError reads, without retrying", async t => {
   const api = await listen(t, (req, res) => json(res, 403, { message: "You have exceeded a secondary rate limit" }, { "Retry-After": "120", "X-RateLimit-Remaining": "0" }));
   const err = await githubPost(`${api.base}/x`, {}, { headers }).then(() => assert.fail("must reject"), error => error);

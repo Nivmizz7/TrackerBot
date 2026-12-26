@@ -4,6 +4,7 @@
 // otherwise, or with an error whose `code` names the network failure.
 // No retries and, unlike axios, no redirects. The body is a one-shot stream so fetch cannot
 // resend it (it replays a buffered body after a 421), and a 3xx rejects like any non-2xx.
+// Content-Length is set explicitly because fetch would otherwise send a stream chunked.
 // If reading the body fails, the error still carries the response status and headers.
 // Node fetch uses HTTP(S)_PROXY only when NODE_USE_ENV_PROXY=1 is set.
 export const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -50,6 +51,7 @@ function requestError(err, signal) {
  * @param {{ headers?: Record<string, string>, timeout?: number, signal?: AbortSignal, fetchImpl?: typeof fetch }} [options]
  */
 export async function githubPost(url, data, { headers = {}, timeout = 10_000, signal, fetchImpl = fetch } = {}) {
+  const payload = Buffer.from(JSON.stringify(data));
   const timeoutSignal = AbortSignal.timeout(timeout);
   const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   let response;
@@ -57,8 +59,8 @@ export async function githubPost(url, data, { headers = {}, timeout = 10_000, si
   try {
     response = await fetchImpl(url, /** @type {RequestInit & { duplex: "half" }} */ ({
       method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: new Blob([JSON.stringify(data)]).stream(),
+      headers: { "Content-Type": "application/json", ...headers, "Content-Length": String(payload.byteLength) },
+      body: new Blob([payload]).stream(),
       duplex: "half",
       redirect: "manual",
       signal: combined
